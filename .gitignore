@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.ipynb_checkpoints/
+
+# data and training outputs
+data/
+checkpoints/
+*.pt
+*.fasta
+*.fasta.gz
+wandb/
