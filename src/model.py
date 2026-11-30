@@ -201,6 +201,13 @@ class nanoESM(nn.Module):
             TransformerBlock(n_heads=self.config.n_heads, d_model=self.config.d_model)
             for _ in range(self.config.n_blocks)
         )
+        self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
+        self.lm_head.weight = self.tok_emb.weight  # weight tying
+
+        # default std=1 would make tied logits ~±16 at init (loss ~150 instead of ln(25))
+        nn.init.normal_(self.tok_emb.weight, std=0.02)
+        with torch.no_grad():
+            self.tok_emb.weight[SpecialToken.PAD].zero_()
 
     def forward(self, tokens):
         pad_mask = tokens == SpecialToken.PAD
@@ -209,4 +216,4 @@ class nanoESM(nn.Module):
         for b in self.blocks:
             x = b(x, pad_mask)
 
-        return x
+        return self.lm_head(x)
