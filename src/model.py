@@ -1,28 +1,48 @@
+from dataclasses import dataclass
+from enum import IntEnum
+from typing import Any
+
 import torch
+import torch.nn as nn
+from torch.nn import functional as F
 
 
+
+@dataclass
+class nanoESMConfig:
+    vocab_size: int = 25   # ProteinTokenizer().vocab_size
+    d_model: int = 256
+    n_blocks: int = 4
+    n_heads: int = 4
+    max_len: int = 512     # learned position embedding size (incl. <cls>/<eos>)
+
+
+class SpecialToken(IntEnum):
+    PAD = 0
+    CLS = 1
+    EOS = 2
+    MASK = 3
+    UNK = 4
+
+    @property
+    def token(self) -> str:
+        return f"<{self.name.lower()}>"
 
 
 class ProteinTokenizer:
 
-    SPECIAL_TOKENS = ["<pad>", "<cls>", "<eos>", "<mask>", "<unk>"]
+    SPECIAL_TOKENS = [t.token for t in SpecialToken]
     CANONICAL_AAS = list("ACDEFGHIKLMNPQRSTVWY")
 
-    def __init__(self) -> None:
-        self.vocab = self.SPECIAL_TOKENS + self.CANONICAL_AAS
-        self.token2id = {tok: i for i, tok in enumerate(self.vocab)}
-        self.id2token = {i: tok for i, tok in enumerate(self.vocab)}
+    vocab = SPECIAL_TOKENS + CANONICAL_AAS
+    token2id = {tok: i for i, tok in enumerate(vocab)}
+    id2token = {i: tok for i, tok in enumerate(vocab)}
 
-        self.pad_id = self.token2id["<pad>"]
-        self.cls_id = self.token2id["<cls>"]
-        self.eos_id = self.token2id["<eos>"]
-        self.mask_id = self.token2id["<mask>"]
-        self.unk_id = self.token2id["<unk>"]
-        self.aa_start_id = len(self.SPECIAL_TOKENS)
-        self.vocab_size = len(self.vocab)
+    aa_start_id = len(SPECIAL_TOKENS)
+    vocab_size = len(vocab)
 
 
-    def encode(self, seqs: list[str]):
+    def encode(self, seqs: list[str], return_pad_mask=False):
 
         unique_tokens = {token for seq in seqs for token in seq}
 
@@ -30,12 +50,17 @@ class ProteinTokenizer:
             raise ValueError(f'Invalid tokens encountered in seqs, should be in {self.vocab}')
 
     
-        out = [[self.cls_id, *(self.token2id[t] for t in seq), self.eos_id] for seq in seqs]
+        out = [[SpecialToken.CLS, *(self.token2id[t] for t in seq), SpecialToken.EOS] for seq in seqs]
 
         max_length = max(len(ids) for ids in out)
-        out = [ids + [self.pad_id] * (max_length - len(ids)) for ids in out] # add padding up to longest seq
+        out = [ids + [SpecialToken.PAD] * (max_length - len(ids)) for ids in out] # add padding up to longest seq
 
-        return torch.tensor(out)
+        out = torch.tensor(out)
+
+  
+        if return_pad_mask:
+            return out, out == SpecialToken.PAD    # True = real token, the form SDPA and masked_fill expect
+        return out
 
     def decode(self, ids: torch.Tensor) -> list[str]:
         return [
@@ -50,10 +75,10 @@ class ProteinTokenizer:
 
 
         eligible = (
-        (input_ids != self.pad_id)
-        & (input_ids != self.cls_id)
-        & (input_ids != self.eos_id)
-        & (input_ids != self.unk_id)
+        (input_ids != SpecialToken.PAD)
+        & (input_ids != SpecialToken.CLS)
+        & (input_ids != SpecialToken.EOS)
+        & (input_ids != SpecialToken.UNK)
         )
 
         # prepare labels for masked positions
@@ -65,7 +90,7 @@ class ProteinTokenizer:
         rand_draw = torch.rand_like(probs)
 
         replace_with_mask = mask_indices & (rand_draw < 0.8)
-        masked_ids[replace_with_mask] = self.mask_id
+        masked_ids[replace_with_mask] = SpecialToken.MASK
 
 
         # TODO: check if replacing with natural aa frequencies makes more sense
@@ -80,3 +105,101 @@ class ProteinTokenizer:
 
         # Remaining 10% stay unchanged
         return masked_ids, labels
+
+
+
+class SelfAttentionHead(nn.Module):
+
+    def __init__(self, d_model, n_heads):
+        super().__init__()
+        self.d_model = d_model
+        head_dim = d_model // n_heads
+        self.query_proj = nn.Linear(d_model, head_dim)
+        self.key_proj = nn.Linear(d_model, head_dim)
+        self.value_proj = nn.Linear(d_model, head_dim)
+
+    def forward(self, x, pad_mask=None):
+
+        B, L, D = x.size()
+
+        q = self.query_proj(x)
+        k = self.key_proj(x)
+        v = self.value_proj(x)
+
+        att = (q @ k.transpose(-2, -1)) * k.size(-1) ** -0.5 # scaled self-attention
+
+        if pad_mask is not None: # mask padding if applicable
+            att = att.masked_fill(pad_mask[:, None, :], float('-inf'))
+
+        att = F.softmax(att, dim=-1)
+
+        y = att @ v
+
+        return y
+
+class MHASelfAttention(nn.Module):
+    def __init__(self, n_heads, d_model) -> None:
+        super().__init__()
+
+        self.n_heads = n_heads
+        self.d_model = d_model
+
+        self.heads = nn.ModuleList(SelfAttentionHead(d_model=d_model, n_heads=n_heads)
+                                   for _ in range(n_heads))
+
+        self.out_proj = nn.Linear(d_model, d_model)
+
+    def forward(self, x, pad_mask=None):
+        y = torch.concat([h(x, pad_mask) for h in self.heads], dim=-1)
+        return self.out_proj(y)
+
+
+class MLP(nn.Module):
+    def __init__(self, d_model) -> None:
+        super().__init__()
+
+        self.fc_in = nn.Linear(d_model, 4 * d_model)
+        self.fc_out = nn.Linear(4 * d_model, d_model)
+
+    def forward(self, x):
+        return self.fc_out(F.gelu(self.fc_in(x)))
+    
+
+class TransformerBlock(nn.Module):
+    def __init__(self, n_heads, d_model) -> None:
+        super().__init__()
+
+        self.n_heads = n_heads
+        self.mha = MHASelfAttention(n_heads=n_heads, d_model=d_model)
+
+        self.mlp = MLP(d_model=d_model)
+
+    def forward(self, x, pad_mask=None):
+        x = x + self.mha(x, pad_mask)
+        x = x + self.mlp(x)
+        return x
+
+
+
+
+class nanoESM(nn.Module):
+    def __init__(self, config: nanoESMConfig) -> None:
+        super().__init__()
+
+        self.config = config
+
+        # TODO: positional or RoPE
+
+        self.tok_emb = nn.Embedding(config.vocab_size, config.d_model, padding_idx=0)
+        self.blocks = nn.ModuleList(TransformerBlock(n_heads=self.config.n_heads,
+                                                 d_model=self.config.d_model)
+                                                 for _ in range(self.config.n_blocks))
+
+    def forward(self, tokens):
+        pad_mask = tokens == SpecialToken.PAD
+
+        x = self.tok_emb(tokens)
+        for b in self.blocks:
+            x = b(x, pad_mask)
+
+        return x
