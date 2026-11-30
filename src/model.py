@@ -196,7 +196,7 @@ class nanoESM(nn.Module):
 
         # TODO: positional or RoPE
 
-        self.tok_emb = nn.Embedding(config.vocab_size, config.d_model, padding_idx=0)
+        self.tok_emb = nn.Embedding(config.vocab_size, config.d_model, padding_idx=SpecialToken.PAD)
         self.blocks = nn.ModuleList(
             TransformerBlock(n_heads=self.config.n_heads, d_model=self.config.d_model)
             for _ in range(self.config.n_blocks)
