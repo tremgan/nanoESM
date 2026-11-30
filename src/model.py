@@ -1,8 +1,6 @@
 import torch
 
 
-def tokenize(seq: str):
-    raise NotImplementedError
 
 
 class ProteinTokenizer:
@@ -44,3 +42,41 @@ class ProteinTokenizer:
             ''.join(self.id2token[token_id] for token_id in seq_ids if token_id >= self.aa_start_id)
             for seq_ids in ids.tolist()
         ]
+
+    def mask_tokens(self, input_ids: torch.Tensor, mask_prob: float=0.15):
+
+        masked_ids = input_ids.clone()
+        labels = torch.full_like(input_ids, -100) # -100 sentinel value to be ignored by torch CEL
+
+
+        eligible = (
+        (input_ids != self.pad_id)
+        & (input_ids != self.cls_id)
+        & (input_ids != self.eos_id)
+        & (input_ids != self.unk_id)
+        )
+
+        # prepare labels for masked positions
+        probs = torch.full_like(input_ids, mask_prob, dtype=torch.float)
+        mask_indices = torch.bernoulli(probs).bool() & eligible
+        labels[mask_indices] = input_ids[mask_indices]
+
+
+        rand_draw = torch.rand_like(probs)
+
+        replace_with_mask = mask_indices & (rand_draw < 0.8)
+        masked_ids[replace_with_mask] = self.mask_id
+
+
+        # TODO: check if replacing with natural aa frequencies makes more sense
+        replace_with_rand = mask_indices & (rand_draw >= 0.8) & (rand_draw < 0.9)
+        random_aas = torch.randint(
+            self.aa_start_id,
+            self.vocab_size,
+            size=input_ids.shape,
+            device=input_ids.device,
+        )
+        masked_ids[replace_with_rand] = random_aas[replace_with_rand]
+
+        # Remaining 10% stay unchanged
+        return masked_ids, labels
