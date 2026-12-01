@@ -6,4 +6,4 @@
 #SBATCH --output=logs/%x-%j.out
 
 cd "$SLURM_SUBMIT_DIR"
-uv run python -u src/train.py "$@"   # usage: sbatch -J <name> train.sbatch <name>
+uv run python -u src/train.py "$@"   # usage (from repo root): sbatch -J <name> scripts/train.sbatch <name> [--flags]
