@@ -238,3 +238,6 @@ runs/
 
 # slurm logs
 logs/
+
+# local helper with cluster login
+sync_runs.sh
