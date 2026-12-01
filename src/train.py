@@ -1,7 +1,7 @@
+import argparse
 import gzip
 import math
 import random
-import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -80,7 +80,7 @@ def evaluate(model, loader, tokenizer, device, n_batches):
     return sum(losses) / len(losses)
 
 
-def main() -> None:
+def main(exp: str) -> None:
     device = torch.device(
         "cuda" if torch.cuda.is_available()
         else "mps" if torch.backends.mps.is_available()
@@ -99,28 +99,27 @@ def main() -> None:
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_lambda(s, cfg))
 
-    ckpt_dir = ROOT / "checkpoints"
-    ckpt_dir.mkdir(exist_ok=True)
+    ckpt_dir = ROOT / "checkpoints" / exp  # one folder per experiment: same name resumes, new name starts fresh
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
 
     def save(name, step, val_loss):
         tmp = ckpt_dir / f"{name}.tmp"
         torch.save({"model": model.state_dict(), "model_cfg": asdict(model_cfg),
                     "step": step, "val_loss": val_loss, "best_val": best_val,
-                    "opt": opt.state_dict(), "sched": sched.state_dict(), "run_name": run_name}, tmp)
+                    "opt": opt.state_dict(), "sched": sched.state_dict()}, tmp)
         tmp.replace(ckpt_dir / name)  # atomic rename: a kill mid-save can't corrupt the old file
 
     step, micro, train_loss, best_val = 0, 0, 0.0, float("inf")
     last_path = ckpt_dir / "nanoesm_last.pt"
-    run_name = time.strftime("%Y%m%d-%H%M%S")
     if last_path.exists():  # auto-resume; delete this file to start fresh
         ckpt = torch.load(last_path, map_location=device)
         model.load_state_dict(ckpt["model"])
         opt.load_state_dict(ckpt["opt"])
         sched.load_state_dict(ckpt["sched"])
-        step, best_val, run_name = ckpt["step"], ckpt["best_val"], ckpt["run_name"]
+        step, best_val = ckpt["step"], ckpt["best_val"]
         print(f"resumed from step {step} (best val {best_val:.3f})")
     # same run dir continues the curve across 60m jobs; purge_step drops points logged after the checkpoint (step is already logged)
-    writer = SummaryWriter(ROOT / "runs" / run_name, purge_step=step + 1)
+    writer = SummaryWriter(ROOT / "runs" / exp, purge_step=step + 1)
     opt.zero_grad()
     while step < cfg.max_steps:
         for seqs in train_loader:
@@ -159,4 +158,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("exp", help="experiment name; reusing a name resumes that experiment")
+    main(parser.parse_args().exp)
