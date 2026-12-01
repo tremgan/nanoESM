@@ -18,11 +18,21 @@ ROOT = Path(__file__).resolve().parent.parent  # repo root, so paths work from a
 CANONICAL = set(ProteinTokenizer.CANONICAL_AAS)
 
 
-def load_train_val_split(path, val_frac=0.01, seed=0):
+def read_records(path):
+    """[(record id, sequence)] for entries made only of canonical amino acids; also used by scripts/uniref50_split.py."""
     with gzip.open(path, "rt") as f:
-        seqs = [str(r.seq) for r in SeqIO.parse(f, "fasta")]
-    seqs = [s for s in seqs if set(s).issubset(CANONICAL)]  # drop non-canonical (X, U, B, Z, ...)
-    random.Random(seed).shuffle(seqs) # TODO: implement homology-aware splitting, currently leads to data leakage
+        records = [(r.id, str(r.seq)) for r in SeqIO.parse(f, "fasta")]
+    return [(i, s) for i, s in records if set(s).issubset(CANONICAL)]  # drop non-canonical (X, U, B, Z, ...)
+
+
+def load_train_val_split(path, val_frac=0.01, seed=0, val_ids=""):
+    records = read_records(path)
+    if val_ids:  # homology-aware: held-out ids from scripts/uniref50_split.py
+        held_out = set((ROOT / val_ids).read_text().split())
+        assert held_out <= {i for i, _ in records}, "val_ids contains ids not in the data"
+        return [s for i, s in records if i not in held_out], [s for i, s in records if i in held_out]
+    seqs = [s for _, s in records]
+    random.Random(seed).shuffle(seqs)  # random split leaks homologs between train and val
     n_val = int(len(seqs) * val_frac)
     return seqs[n_val:], seqs[:n_val]
 
@@ -48,6 +58,7 @@ class ProteinDataset(Dataset):
 @dataclass
 class TrainingConfig:
     data_path: str = str(ROOT / "data/uniprot_sprot.fasta.gz")  # str, not Path: torch.load(weights_only=True) rejects Path
+    val_ids: str = ""          # held-out record ids, e.g. data/val_uniref50.txt from scripts/uniref50_split.py; empty = random 1% split
     batch_size: int = 256      # d256-l6 bf16 on a 5060 Ti: 8.7 GB peak, ~575 seq/s (flat from 64 to 384)
     grad_accum_steps: int = 1  # effective batch = 256 * 1 sequences per optimizer step; raise where memory is short (e.g. MPS: 64 * 4)
     lr: float = 5e-4          # peak, reached after warmup
@@ -108,7 +119,7 @@ def main(exp: tyro.conf.Positional[str], cfg: TrainingConfig = TrainingConfig(),
     print(cfg, model_cfg, sep="\n")
     tokenizer = ProteinTokenizer()
 
-    train, val = load_train_val_split(cfg.data_path)
+    train, val = load_train_val_split(cfg.data_path, val_ids=cfg.val_ids)
     train_loader = DataLoader(ProteinDataset(train, model_cfg.max_len), batch_size=cfg.batch_size,
                               shuffle=True, collate_fn=tokenizer.encode)
     val_loader = DataLoader(ProteinDataset(val, model_cfg.max_len), batch_size=cfg.batch_size,

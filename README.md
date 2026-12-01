@@ -14,6 +14,12 @@ scripts/download_data.sh
 
 The file stays gzipped and is read directly by `src/train.py`.
 
+For a homology-aware split, hold out whole UniRef50 clusters (as ESM does), then train with `--val_ids data/val_uniref50.txt`:
+
+```bash
+uv run python scripts/uniref50_split.py
+```
+
 ## Results
 
 Masked-token cross-entropy on a random 1% held-out split of Swiss-Prot (fixed masks, 5120 val sequences).
