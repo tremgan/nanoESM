@@ -7,7 +7,7 @@ from matplotlib.ticker import FuncFormatter
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
 out, runs = sys.argv[1], [a.split(":", 1) for a in sys.argv[2:]]
-COLORS, BASELINE = ["#0077bb", "#ee3377", "#009988", "#ee7733"], 2.713  # TensorBoard run colors, fixed order
+COLORS, BASELINE = ["#0077bb", "#ee3377", "#009988", "#ee7733"], 2.710  # TensorBoard run colors, fixed order
 
 
 def val_loss(run):
