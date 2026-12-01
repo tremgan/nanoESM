@@ -140,6 +140,7 @@ def main() -> None:
 
             if step % cfg.eval_every == 0:
                 val_loss = evaluate(model, val_loader, tokenizer, device, cfg.eval_batches)
+                train_loss /= cfg.eval_every  # mean over all steps since the last eval, not just the last batch
                 if val_loss < best_val:
                     best_val = val_loss
                     save("nanoesm_best.pt", step, val_loss)
@@ -149,7 +150,7 @@ def main() -> None:
                              "lr": sched.get_last_lr()[0]}.items():
                     writer.add_scalar(k, v, step)
                 save("nanoesm_last.pt", step, val_loss)  # resume point, survives the 60m job limit
-            train_loss = 0.0
+                train_loss = 0.0
             if step == cfg.max_steps:
                 break
 
