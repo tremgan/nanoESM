@@ -1,6 +1,7 @@
 import gzip
 import math
 import random
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import torch
 import torch.nn.functional as F
 from Bio import SeqIO
 from torch.utils.data import DataLoader, Dataset
+from torch.utils.tensorboard import SummaryWriter
 
 from model import ProteinTokenizer, nanoESM, nanoESMConfig
 
@@ -104,18 +106,21 @@ def main() -> None:
         tmp = ckpt_dir / f"{name}.tmp"
         torch.save({"model": model.state_dict(), "model_cfg": asdict(model_cfg),
                     "step": step, "val_loss": val_loss, "best_val": best_val,
-                    "opt": opt.state_dict(), "sched": sched.state_dict()}, tmp)
+                    "opt": opt.state_dict(), "sched": sched.state_dict(), "run_name": run_name}, tmp)
         tmp.replace(ckpt_dir / name)  # atomic rename: a kill mid-save can't corrupt the old file
 
     step, micro, train_loss, best_val = 0, 0, 0.0, float("inf")
     last_path = ckpt_dir / "nanoesm_last.pt"
+    run_name = time.strftime("%Y%m%d-%H%M%S")
     if last_path.exists():  # auto-resume; delete this file to start fresh
         ckpt = torch.load(last_path, map_location=device)
         model.load_state_dict(ckpt["model"])
         opt.load_state_dict(ckpt["opt"])
         sched.load_state_dict(ckpt["sched"])
-        step, best_val = ckpt["step"], ckpt["best_val"]
+        step, best_val, run_name = ckpt["step"], ckpt["best_val"], ckpt["run_name"]
         print(f"resumed from step {step} (best val {best_val:.3f})")
+    # same run dir continues the curve across 60m jobs; purge_step drops points logged after the checkpoint (step is already logged)
+    writer = SummaryWriter(ROOT / "runs" / run_name, purge_step=step + 1)
     opt.zero_grad()
     while step < cfg.max_steps:
         for seqs in train_loader:
@@ -140,12 +145,16 @@ def main() -> None:
                     save("nanoesm_best.pt", step, val_loss)
                 print(f"step {step} | train {train_loss:.3f} | val {val_loss:.3f} | ppl {math.exp(val_loss):.2f} | lr {sched.get_last_lr()[0]:.2e}"
                       + (" | saved best" if best_val == val_loss else ""))
+                for k, v in {"train/loss": train_loss, "val/loss": val_loss, "val/ppl": math.exp(val_loss),
+                             "lr": sched.get_last_lr()[0]}.items():
+                    writer.add_scalar(k, v, step)
                 save("nanoesm_last.pt", step, val_loss)  # resume point, survives the 60m job limit
             train_loss = 0.0
             if step == cfg.max_steps:
                 break
 
     save("nanoesm_last.pt", step, best_val)
+    writer.close()
 
 
 if __name__ == "__main__":

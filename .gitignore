@@ -234,6 +234,7 @@ checkpoints/
 *.fasta
 *.fasta.gz
 wandb/
+runs/
 
 # slurm logs
 logs/
