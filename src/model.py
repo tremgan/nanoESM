@@ -10,7 +10,7 @@ from torch.nn import functional as F
 @dataclass
 class nanoESMConfig:
     vocab_size: int = 25  # ProteinTokenizer().vocab_size
-    d_model: int = 256
+    d_model: int = 128
     n_blocks: int = 4
     n_heads: int = 4
     max_len: int = 512  # learned position embedding size (incl. <cls>/<eos>)
@@ -115,6 +115,19 @@ class ProteinTokenizer:
         return masked_ids, labels
 
 
+def apply_rope(x: torch.Tensor, base: float = 10000.0) -> torch.Tensor:
+    """Rotary position embedding on (..., L, head_dim): rotates each pair of
+    features by an angle proportional to position, so q·k depends on m - n."""
+    L, d = x.shape[-2], x.shape[-1]
+    inv_freq = base ** (-torch.arange(0, d, 2, device=x.device, dtype=torch.float) / d)
+    angles = torch.arange(L, device=x.device, dtype=torch.float)[:, None] * inv_freq  # (L, d/2)
+    cos, sin = angles.cos().repeat(1, 2), angles.sin().repeat(1, 2)                    # (L, d)
+    x1, x2 = x[..., : d // 2], x[..., d // 2 :]
+    rotated = torch.cat((-x2, x1), dim=-1)  # rotate_half, as in ESM-2
+    return x * cos + rotated * sin
+    # ponytail: cos/sin recomputed every call; cache as buffers if it shows up in a profile
+
+
 class SelfAttentionHead(nn.Module):
     def __init__(self, d_model, n_heads):
         super().__init__()
@@ -131,6 +144,8 @@ class SelfAttentionHead(nn.Module):
         q = self.query_proj(x)
         k = self.key_proj(x)
         v = self.value_proj(x)
+
+        q, k = apply_rope(q), apply_rope(k)
 
         att = (q @ k.transpose(-2, -1)) * k.size(-1) ** -0.5  # scaled self-attention
 
@@ -181,10 +196,12 @@ class TransformerBlock(nn.Module):
         self.mha = MHASelfAttention(n_heads=n_heads, d_model=d_model)
 
         self.mlp = MLP(d_model=d_model)
+        self.ln1 = nn.LayerNorm(d_model)
+        self.ln2 = nn.LayerNorm(d_model)
 
-    def forward(self, x, pad_mask=None):
-        x = x + self.mha(x, pad_mask)
-        x = x + self.mlp(x)
+    def forward(self, x, pad_mask=None):  # pre-LN, as in ESM-2
+        x = x + self.mha(self.ln1(x), pad_mask)
+        x = x + self.mlp(self.ln2(x))
         return x
 
 
@@ -194,13 +211,12 @@ class nanoESM(nn.Module):
 
         self.config = config
 
-        # TODO: positional or RoPE
-
         self.tok_emb = nn.Embedding(config.vocab_size, config.d_model, padding_idx=SpecialToken.PAD)
         self.blocks = nn.ModuleList(
             TransformerBlock(n_heads=self.config.n_heads, d_model=self.config.d_model)
             for _ in range(self.config.n_blocks)
         )
+        self.ln_f = nn.LayerNorm(config.d_model)
         self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
         self.lm_head.weight = self.tok_emb.weight  # weight tying
 
@@ -216,4 +232,4 @@ class nanoESM(nn.Module):
         for b in self.blocks:
             x = b(x, pad_mask)
 
-        return self.lm_head(x)
+        return self.lm_head(self.ln_f(x))
