@@ -145,7 +145,7 @@ def main(exp: str) -> None:
                     save("nanoesm_best.pt", step, val_loss)
                 print(f"step {step} | train {train_loss:.3f} | val {val_loss:.3f} | ppl {math.exp(val_loss):.2f} | lr {sched.get_last_lr()[0]:.2e}"
                       + (" | saved best" if best_val == val_loss else ""))
-                for k, v in {"train/loss": train_loss, "val/loss": val_loss, "val/ppl": math.exp(val_loss),
+                for k, v in {"train/loss": train_loss, "train/ppl": math.exp(train_loss), "val/loss": val_loss, "val/ppl": math.exp(val_loss),
                              "lr": sched.get_last_lr()[0]}.items():
                     writer.add_scalar(k, v, step)
                 save("nanoesm_last.pt", step, val_loss)  # resume point, survives the 60m job limit
