@@ -13,7 +13,7 @@ class nanoESMConfig:
     d_model: int = 256
     n_blocks: int = 6
     n_heads: int = 8
-    max_len: int = 512  # learned position embedding size (incl. <cls>/<eos>)
+    max_len: int = 512  # longer sequences are randomly cropped to this many tokens (incl. <cls>/<eos>)
 
 
 class SpecialToken(IntEnum):
