@@ -10,9 +10,9 @@ from torch.nn import functional as F
 @dataclass
 class nanoESMConfig:
     vocab_size: int = 25  # ProteinTokenizer().vocab_size
-    d_model: int = 128
-    n_blocks: int = 4
-    n_heads: int = 4
+    d_model: int = 256
+    n_blocks: int = 6
+    n_heads: int = 8
     max_len: int = 512  # learned position embedding size (incl. <cls>/<eos>)
 
 
@@ -124,11 +124,15 @@ def apply_rope(x: torch.Tensor, base: float = 10000.0) -> torch.Tensor:
     cos, sin = angles.cos().repeat(1, 2), angles.sin().repeat(1, 2)                    # (L, d)
     x1, x2 = x[..., : d // 2], x[..., d // 2 :]
     rotated = torch.cat((-x2, x1), dim=-1)  # rotate_half, as in ESM-2
-    return x * cos + rotated * sin
+    return (x * cos + rotated * sin).type_as(x)  # fp32 cos/sin would upcast bf16 q/k under autocast
     # ponytail: cos/sin recomputed every call; cache as buffers if it shows up in a profile
 
 
 class SelfAttentionHead(nn.Module):
+    """Single attention head, written out explicitly for educational value.
+    Unused because looping over heads is less efficient (~3.6x slower, more memory):
+    MHASelfAttention computes all heads at once with F.scaled_dot_product_attention."""
+
     def __init__(self, d_model, n_heads):
         super().__init__()
         self.d_model = d_model
@@ -166,15 +170,17 @@ class MHASelfAttention(nn.Module):
         self.n_heads = n_heads
         self.d_model = d_model
 
-        self.heads = nn.ModuleList(
-            SelfAttentionHead(d_model=d_model, n_heads=n_heads) for _ in range(n_heads)
-        )
-
+        self.qkv_proj = nn.Linear(d_model, 3 * d_model)  # all heads' q, k, v in one matmul
         self.out_proj = nn.Linear(d_model, d_model)
 
     def forward(self, x, pad_mask=None):
-        y = torch.concat([h(x, pad_mask) for h in self.heads], dim=-1)
-        return self.out_proj(y)
+        B, L, D = x.size()
+        q, k, v = self.qkv_proj(x).view(B, L, 3, self.n_heads, D // self.n_heads).permute(2, 0, 3, 1, 4)  # each (B, H, L, head_dim)
+        q, k = apply_rope(q), apply_rope(k)
+
+        attn_mask = None if pad_mask is None else ~pad_mask[:, None, None, :]  # True = may attend; padded keys masked
+        y = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
+        return self.out_proj(y.transpose(1, 2).reshape(B, L, D))
 
 
 class MLP(nn.Module):

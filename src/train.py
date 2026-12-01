@@ -1,4 +1,3 @@
-import argparse
 import gzip
 import math
 import random
@@ -7,6 +6,7 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+import tyro
 from Bio import SeqIO
 from torch.utils.data import DataLoader, Dataset
 from torch.utils.tensorboard import SummaryWriter
@@ -47,10 +47,10 @@ class ProteinDataset(Dataset):
 
 @dataclass
 class TrainingConfig:
-    data_path: Path = ROOT / "data/uniprot_sprot.fasta.gz"
-    batch_size: int = 64       # throughput plateaus above 64 on MPS (~180 seq/s at 512 tokens)
-    grad_accum_steps: int = 4  # effective batch = 64 * 4 = 256 sequences per optimizer step
-    lr: float = 1e-3          # peak, reached after warmup
+    data_path: str = str(ROOT / "data/uniprot_sprot.fasta.gz")  # str, not Path: torch.load(weights_only=True) rejects Path
+    batch_size: int = 256      # d256-l6 bf16 on a 5060 Ti: 8.7 GB peak, ~575 seq/s (flat from 64 to 384)
+    grad_accum_steps: int = 1  # effective batch = 256 * 1 sequences per optimizer step; raise where memory is short (e.g. MPS: 64 * 4)
+    lr: float = 5e-4          # peak, reached after warmup
     warmup_steps: int = 500
     min_lr_ratio: float = 0.1  # cosine decays to lr * min_lr_ratio at max_steps
     weight_decay: float = 0.01
@@ -66,27 +66,46 @@ def lr_lambda(step, cfg):
     return cfg.min_lr_ratio + (1 - cfg.min_lr_ratio) * 0.5 * (1 + math.cos(math.pi * progress))
 
 
+def autocast(device):
+    return torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda")
+
+
 @torch.no_grad()
 def evaluate(model, loader, tokenizer, device, n_batches):
     model.eval()
     losses = []
-    for i, seqs in enumerate(loader):
-        if i == n_batches:
-            break
-        inp, labels = tokenizer.mask_tokens(seqs.to(device))
-        logits = model(inp)
-        losses.append(F.cross_entropy(logits.flatten(0, 1), labels.flatten()).item())
+    py_state = random.getstate()
+    random.seed(0)  # same crops and masks every eval, so val curves aren't masking noise
+    # CPU RNG is always forked; devices=[] skips the (nonexistent) torch.cpu device-RNG API
+    with torch.random.fork_rng(devices=[] if device.type == "cpu" else None, device_type=device.type):
+        torch.manual_seed(0)
+        for i, seqs in enumerate(loader):
+            if i == n_batches:
+                break
+            inp, labels = tokenizer.mask_tokens(seqs.to(device))
+            with autocast(device):
+                logits = model(inp)
+            losses.append(F.cross_entropy(logits.flatten(0, 1).float(), labels.flatten()).item())
+    random.setstate(py_state)
     model.train()
     return sum(losses) / len(losses)
 
 
-def main(exp: str) -> None:
+def main(exp: tyro.conf.Positional[str], cfg: TrainingConfig = TrainingConfig(), model_cfg: nanoESMConfig = nanoESMConfig()) -> None:
+    """Train nanoESM. Reusing an experiment name resumes it; every config field is a flag, e.g. --lr 5e-4 --d_model 256."""
     device = torch.device(
         "cuda" if torch.cuda.is_available()
         else "mps" if torch.backends.mps.is_available()
         else "cpu"
     )
-    cfg, model_cfg = TrainingConfig(), nanoESMConfig()
+    ckpt_dir = ROOT / "checkpoints" / exp  # one folder per experiment: same name resumes, new name starts fresh
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    last_path = ckpt_dir / "nanoesm_last.pt"
+    ckpt = torch.load(last_path, map_location=device) if last_path.exists() else {}  # auto-resume; delete this file to start fresh
+
+    if ckpt:  # the saved weights fix the architecture; training config comes from the CLI, so chained jobs pass the same flags
+        model_cfg = nanoESMConfig(**ckpt["model_cfg"])
+    print(cfg, model_cfg, sep="\n")
     tokenizer = ProteinTokenizer()
 
     train, val = load_train_val_split(cfg.data_path)
@@ -99,20 +118,15 @@ def main(exp: str) -> None:
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_lambda(s, cfg))
 
-    ckpt_dir = ROOT / "checkpoints" / exp  # one folder per experiment: same name resumes, new name starts fresh
-    ckpt_dir.mkdir(parents=True, exist_ok=True)
-
     def save(name, step, val_loss):
         tmp = ckpt_dir / f"{name}.tmp"
-        torch.save({"model": model.state_dict(), "model_cfg": asdict(model_cfg),
+        torch.save({"model": model.state_dict(), "model_cfg": asdict(model_cfg), "train_cfg": asdict(cfg),
                     "step": step, "val_loss": val_loss, "best_val": best_val,
                     "opt": opt.state_dict(), "sched": sched.state_dict()}, tmp)
         tmp.replace(ckpt_dir / name)  # atomic rename: a kill mid-save can't corrupt the old file
 
     step, micro, train_loss, best_val = 0, 0, 0.0, float("inf")
-    last_path = ckpt_dir / "nanoesm_last.pt"
-    if last_path.exists():  # auto-resume; delete this file to start fresh
-        ckpt = torch.load(last_path, map_location=device)
+    if ckpt:
         model.load_state_dict(ckpt["model"])
         opt.load_state_dict(ckpt["opt"])
         sched.load_state_dict(ckpt["sched"])
@@ -120,11 +134,14 @@ def main(exp: str) -> None:
         print(f"resumed from step {step} (best val {best_val:.3f})")
     # same run dir continues the curve across 60m jobs; purge_step drops points logged after the checkpoint (step is already logged)
     writer = SummaryWriter(ROOT / "runs" / exp, purge_step=step + 1)
+    writer.add_text("config", f"`{cfg}`  \n`{model_cfg}`", step)
     opt.zero_grad()
     while step < cfg.max_steps:
         for seqs in train_loader:
             inp, labels = tokenizer.mask_tokens(seqs.to(device))
-            loss = F.cross_entropy(model(inp).flatten(0, 1), labels.flatten()) / cfg.grad_accum_steps
+            with autocast(device):
+                logits = model(inp)
+            loss = F.cross_entropy(logits.flatten(0, 1).float(), labels.flatten()) / cfg.grad_accum_steps
             loss.backward()
             train_loss += loss.item()
             micro += 1
@@ -158,6 +175,4 @@ def main(exp: str) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("exp", help="experiment name; reusing a name resumes that experiment")
-    main(parser.parse_args().exp)
+    tyro.cli(main, config=(tyro.conf.OmitArgPrefixes,), use_underscores=True)
