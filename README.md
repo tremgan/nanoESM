@@ -35,7 +35,7 @@ Masked-token cross-entropy on held-out Swiss-Prot, with whole UniRef50 clusters 
 
 All trained for 10k steps at 256 sequences per step on one RTX 5060 Ti, head dim 32: d128-l4 (lr 1e-3) in ~35 min, d192-l5 (lr 7e-4) in ~60 min, d256-l6 (lr 5e-4) in ~90 min. Holding out homologs costs only ~0.01 nats, so the models aren't relying on memorised near-copies. The frequency baseline is ~2.71 rather than ~2.89 because 10% of masked positions show the true residue.
 
-The learned amino-acid embeddings of d256-l6 recover side-chain chemistry from sequence alone: hydrophobic vs polar along PC1, with aliphatic (I/V/L/M), aromatic (W/Y/F), small (S/T/A) and charged/amide (D/E/N/Q/K/R) residues grouped.
+The learned amino-acid embeddings of d256-l6 recover side-chain chemistry from sequence alone: hydrophobic vs polar along PC1, with aliphatic (I/V/L/M), aromatic (W/Y/F), small (S/T/A) and charged/amide (D/E/N/Q/K/R) residues grouped. The strongest pairs in the cosine similarities are I/V, F/Y, D/E, S/T and K/R.
 
 ![amino-acid embeddings](assets/embeddings.png)
 
