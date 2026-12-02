@@ -39,6 +39,8 @@ ckpt = torch.load(hf_hub_download("tremgan/nanoESM", "d256-l6-ur50/nanoesm_best.
 model = nanoESM(nanoESMConfig(**ckpt["model_cfg"]))
 model.load_state_dict(ckpt["model"])
 logits = model(ProteinTokenizer().encode(["MKTAYIAKQRQISFVKSHFSRQ"]))
+print(logits.shape)  # torch.Size([1, 24, 25]): batch, <cls> + 22 residues + <eos>, vocab
+print(logits[0, 1, 5:10])  # first residue's logits for A, C, D, E, F: tensor([ 1.5751, -1.5878,  0.9304,  0.8295,  0.4641])
 ```
 
 ## Training
