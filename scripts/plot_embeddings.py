@@ -26,8 +26,8 @@ ax.set_xlabel(f"PC1 ({var[0]:.0%} of variance)"); ax.set_ylabel(f"PC2 ({var[1]:.
 ax.grid(color="#e0e0e0", lw=0.6); ax.set_axisbelow(True); ax.spines[["top", "right"]].set_visible(False)
 ax.legend(frameon=False, fontsize=7, loc="best")
 Z = linkage(squareform((1 - sim).clamp_min(0).fill_diagonal_(0).numpy(), checks=False), "average")  # cosine distance
-div = make_axes_locatable(ax2); dax = div.append_axes("top", size="15%", pad=0.05)
-order = dendrogram(Z, ax=dax, color_threshold=0, above_threshold_color="#999999")["leaves"]
+div = make_axes_locatable(ax2); dax = div.append_axes("bottom", size="15%", pad=0.25)  # below the x labels, leaves pointing up at them
+order = dendrogram(Z, ax=dax, orientation="bottom", color_threshold=0, above_threshold_color="#999999")["leaves"]
 dax.axis("off")
 M = sim[order][:, order].clone(); M.fill_diagonal_(float("nan"))  # self-similarity is 1, would wash out the scale
 lim = M.nan_to_num(0).abs().max().item()
