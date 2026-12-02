@@ -26,11 +26,7 @@ plt.rcParams.update({"font.family": "sans-serif", "font.size": 8, "axes.edgecolo
 fig, ax = plt.subplots(figsize=(5.5, 3), dpi=200)
 for (run, label), color in zip(runs, COLORS):
     steps, ys = val_loss(run)
-    ema, smooth = 0.0, []
-    for i, y in enumerate(ys):  # TensorBoard's debiased EMA smoothing, weight 0.8
-        ema = 0.8 * ema + 0.2 * y
-        smooth.append(ema / (1 - 0.8 ** (i + 1)))
-    ax.plot(steps, smooth, color=color, lw=1.5, label=label)
+    ax.plot(steps, ys, color=color, lw=1.5, label=label)
 ax.axhline(BASELINE, color="#999999", ls=(0, (4, 3)), lw=0.8)
 ax.text(ax.get_xlim()[1], BASELINE + 0.006, "aa-frequency baseline", color="#666666", ha="right", va="bottom", fontsize=7)
 ax.set_xlabel("step"); ax.set_ylabel("val masked-token cross-entropy (nats)")

@@ -1,7 +1,10 @@
-# Learned amino-acid embeddings: PCA colored by side-chain chemistry, and cosine similarity ordered by group.
-# usage: uv run --with matplotlib python scripts/plot_embeddings.py checkpoints/<exp>/nanoesm_best.pt assets/embeddings.png
+# Learned amino-acid embeddings: PCA colored by side-chain chemistry, and cosine similarity ordered by hierarchical clustering.
+# usage: uv run --with matplotlib --with scipy python scripts/plot_embeddings.py checkpoints/<exp>/nanoesm_best.pt assets/embeddings.png
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import torch, matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
+from mpl_toolkits.axes_grid1 import make_axes_locatable
+from scipy.cluster.hierarchy import dendrogram, linkage
+from scipy.spatial.distance import squareform
 from model import ProteinTokenizer
 ckpt = sys.argv[1]; out = sys.argv[2]
 sd = torch.load(ckpt, map_location="cpu", weights_only=True)["model"]
@@ -22,14 +25,17 @@ for (g, members), c in zip(groups.items(), colors):
 ax.set_xlabel(f"PC1 ({var[0]:.0%} of variance)"); ax.set_ylabel(f"PC2 ({var[1]:.0%})")
 ax.grid(color="#e0e0e0", lw=0.6); ax.set_axisbelow(True); ax.spines[["top", "right"]].set_visible(False)
 ax.legend(frameon=False, fontsize=7, loc="best")
-order = [aas.index(a) for a in "".join(groups.values())]
+Z = linkage(squareform((1 - sim).clamp_min(0).fill_diagonal_(0).numpy(), checks=False), "average")  # cosine distance
+div = make_axes_locatable(ax2); dax = div.append_axes("top", size="15%", pad=0.05)
+order = dendrogram(Z, ax=dax, color_threshold=0, above_threshold_color="#999999")["leaves"]
+dax.axis("off")
 M = sim[order][:, order].clone(); M.fill_diagonal_(float("nan"))  # self-similarity is 1, would wash out the scale
 lim = M.nan_to_num(0).abs().max().item()
 im = ax2.imshow(M, cmap="RdBu_r", vmin=-lim, vmax=lim)
 ticks = [aas[i] for i in order]
 ax2.set_xticks(range(20), ticks); ax2.set_yticks(range(20), ticks); ax2.tick_params(labelsize=7)
-for b in torch.tensor([len(m) for m in groups.values()]).cumsum(0)[:-1].tolist():
-    ax2.axhline(b - 0.5, color="white", lw=1.5); ax2.axvline(b - 0.5, color="white", lw=1.5)
+group_color = {a: c for (members, c) in zip(groups.values(), colors) for a in members}
+for lbl in ax2.get_xticklabels() + ax2.get_yticklabels(): lbl.set_color(group_color[lbl.get_text()]); lbl.set_fontweight("bold")
 ax2.spines[:].set_visible(False)
-fig.colorbar(im, ax=ax2, fraction=0.046, pad=0.04, label="cosine similarity").outline.set_visible(False)
+fig.colorbar(im, cax=div.append_axes("right", size="5%", pad=0.1), label="cosine similarity").outline.set_visible(False)
 fig.tight_layout(); fig.savefig(out, facecolor="white")
