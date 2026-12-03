@@ -43,6 +43,23 @@ print(logits.shape)  # torch.Size([1, 24, 25]): batch, <cls> + 22 residues + <eo
 print(logits[0, 1, 5:10])  # first residue's logits for A, C, D, E, F: tensor([ 1.5751, -1.5878,  0.9304,  0.8295,  0.4641])
 ```
 
+## Finetuning
+
+Clone the repo, `uv sync`, load a checkpoint as above, and put your own head on `model.embed(tokens)` (final hidden states, batch × length × d_model). For example, a per-sequence classifier on mean-pooled residues:
+
+```python
+import torch.nn as nn
+
+pad = tokens != 0  # <pad> is id 0 (SpecialToken.PAD)
+head = nn.Linear(model.config.d_model, n_classes)
+
+h = model.embed(tokens)                                   # (B, L, d_model)
+pooled = (h * pad[..., None]).sum(1) / pad.sum(1, keepdim=True)  # mean over real tokens (includes <cls>/<eos>)
+loss = nn.functional.cross_entropy(head(pooled), labels)
+```
+
+Train `head` alone (freeze the model with `model.requires_grad_(False)`) or the whole model with a small learning rate. For per-residue tasks, apply the head to `h` directly.
+
 ## Training
 
 Download Swiss-Prot (~90 MB) into the gitignored `data/` folder:

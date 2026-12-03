@@ -25,6 +25,12 @@ def test_logits_shape(tok, model):
     assert model(x).shape == (2, 6, CFG.vocab_size)
 
 
+def test_embed_shape_and_logits(tok, model):
+    x = tok.encode(["ACD", "KLMN"])
+    assert model.embed(x).shape == (2, 6, CFG.d_model)
+    assert torch.equal(model(x), model.lm_head(model.embed(x)))
+
+
 def test_padding_does_not_affect_real_positions(tok, model):
     alone = model(tok.encode(["ACD"]))[0]
     padded = model(tok.encode(["ACD", "ACDEFGHIKLMN"]))[0, : alone.shape[0]]

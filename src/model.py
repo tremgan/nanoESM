@@ -231,11 +231,15 @@ class nanoESM(nn.Module):
         with torch.no_grad():
             self.tok_emb.weight[SpecialToken.PAD].zero_()
 
-    def forward(self, tokens):
+    def embed(self, tokens):
+        """Final hidden states (batch, length, d_model), for finetuning heads."""
         pad_mask = tokens == SpecialToken.PAD
 
         x = self.tok_emb(tokens)
         for b in self.blocks:
             x = b(x, pad_mask)
 
-        return self.lm_head(self.ln_f(x))
+        return self.ln_f(x)
+
+    def forward(self, tokens):
+        return self.lm_head(self.embed(tokens))
