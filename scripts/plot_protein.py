@@ -62,11 +62,6 @@ if name == "EGFR_HUMAN":
         for x in (start, end):
             ax.axvline(x, color="white", lw=0.9, ls=(0, (2, 2)))
         ax.annotate(label, ((start + end) / 2, 1), xytext=(0, 2), textcoords="offset points", ha="center", fontsize=7, color="#333333")
-if L > nanoESMConfig().max_len:  # RoPE beyond the longest sequence ever trained on is extrapolation
-    ax.annotate("", (nanoESMConfig().max_len, 0), xytext=(0, -26), textcoords="offset points", arrowprops=dict(arrowstyle="-", color="#bbbbbb", lw=0.8))
-    ax.annotate(f"trained length ({nanoESMConfig().max_len}) → extrapolated", (nanoESMConfig().max_len, 0), xytext=(4, -30),
-                textcoords="offset points", ha="left", va="center", fontsize=7, color="#999999")
-
 if xyz is not None:
     segs = np.stack([xyz[:-1], xyz[1:]], axis=1)
     span = (xyz.max(0) - xyz.min(0)).max() / 2; mid = (xyz.max(0) + xyz.min(0)) / 2
