@@ -25,6 +25,20 @@ The learned amino-acid embeddings of d256-l6 recover side-chain chemistry from s
 
 ![amino-acid embeddings](assets/embeddings.png)
 
+## Embedding a protein
+
+The same trick applied along a single sequence: take the per-residue hidden states of d256-l6, smooth them over a 15-residue window (raw per-residue PCs track amino-acid identity and come out as a barcode), and map PC1, PC2 and PC3 to red, green and blue. A change of colour is a change of context. Painting those colours onto the AlphaFold model shows where they land in the fold.
+
+![EGFR embedding](assets/egfr.png)
+
+EGFR (P00533) sits in the held-out UniRef50 val set, so the model never saw it or any of its cluster. The signal peptide and the transmembrane helix come out as the same cyan: two hydrophobic helices, 620 residues apart, given one signature. The ectodomain is warm orange, the kinase domain dark red, the C-terminal tail purple.
+
+Two caveats. At 1210 residues EGFR is well past the 512 the model was ever trained on, so everything right of that mark is RoPE extrapolation; read the kinase and tail colours as suggestive, though their staying coherent blocks at all is mild evidence the extrapolation holds up. And the colours mark compositional shifts, not domain calls, so the annotated boundaries are a reference to compare against, not something the model predicted.
+
+```bash
+uv run --with matplotlib python scripts/plot_protein.py checkpoints/d256-l6-ur50/nanoesm_best.pt EGFR_HUMAN assets/egfr.png
+```
+
 ## Pretrained weights
 
 Weights and training curves: https://huggingface.co/tremgan/nanoESM ([Training metrics](https://huggingface.co/tremgan/nanoESM/tensorboard))
