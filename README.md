@@ -12,8 +12,6 @@ Take the per-residue hidden states of the largest model (d256-l6, 4.7M params), 
 
 EGFR (P00533) sits in the held-out UniRef50 val set, so the model never saw it or any of its cluster. The signal peptide and the transmembrane helix come out as the same cyan: two hydrophobic helices, 620 residues apart, given one signature. The ectodomain is warm orange, the kinase domain dark red, the C-terminal tail purple.
 
-Two caveats. At 1210 residues EGFR is well past the 512 the model was ever trained on, so everything right of that mark is RoPE extrapolation; read the kinase and tail colours as suggestive, though their staying coherent blocks at all is mild evidence the extrapolation holds up. And the colours mark compositional shifts, not domain calls, so the annotated boundaries are a reference to compare against, not something the model predicted.
-
 ```bash
 uv run --with matplotlib python scripts/plot_protein.py checkpoints/d256-l6-ur50/nanoesm_best.pt EGFR_HUMAN assets/egfr.png
 ```
