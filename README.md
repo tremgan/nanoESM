@@ -6,7 +6,7 @@ It can be used as a foundation model for downstream tasks, such as attribute pre
 
 ## Embedding a protein
 
-Take the per-residue hidden states of the largest model (d256-l6, 4.7M params), smooth them over a 15-residue window (raw per-residue PCs track amino-acid identity and come out as a barcode), and map PC1, PC2 and PC3 to red, green and blue. A change of colour is a change of context. Painting those colours onto the AlphaFold model shows where they land in the fold.
+Take the per-residue hidden states of the largest model (d256-l6, 4.7M params), smooth them over a 15-residue window (raw per-residue PCs track amino-acid identity and come out as a barcode), and map PC1, PC2 and PC3 to red, green and blue.
 
 ![EGFR embedding](assets/egfr.png)
 
